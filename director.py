@@ -19,7 +19,7 @@ Return ONLY valid JSON.
 
 
 async def build_storyboard(prompt: str, photo_count: int, target_seconds: int = 60) -> dict:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY").strip()
     clamped_seconds = max(10, min(300, int(target_seconds)))
     safe_photos = max(1, int(photo_count))
 
@@ -45,7 +45,7 @@ async def build_storyboard(prompt: str, photo_count: int, target_seconds: int = 
 
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={api_key}"
+        f"gemini-3.8-flash:generateContent?key=REDACTED"
     )
     payload = {
         "contents": [

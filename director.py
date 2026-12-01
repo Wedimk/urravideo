@@ -7,35 +7,37 @@ import aiohttp
 SYSTEM_PROMPT = """
 You are an expert video editor and visual director.
 Given a user's prompt, photo count (0 if text-only), and target duration (up to 300 seconds):
-1. Write a clear, natural full-text description of the finished video.
+1. Write a rich, cinematic full-text description of the finished horizontal 16:9 widescreen video.
 2. Produce a JSON object with keys:
    - "summary": string
+   - "soundtrack_prompt": string (concise music/SFX description matching the scenes)
    - "target_seconds": integer (max 300)
    - "fps": 30
    - "resolution": "1280x720"
    - "scenes": list of {"photo_index": int, "duration": float, "motion": "zoom_in"|"zoom_out"|"pan_left"|"pan_right", "caption": string}
-Keep scene durations natural (e.g., 4s to 12s per scene, summed to target_seconds) and suitable for normal horizontal viewing.
+Break longer durations into varied horizontal scenes (4s to 12s each) whose durations sum closely to target_seconds.
 Return ONLY valid JSON.
 """.strip()
 
 
 def _fallback_storyboard(prompt: str, photo_count: int, target_seconds: int) -> dict:
     has_photos = photo_count > 0
-    num_scenes = photo_count if has_photos else max(3, min(12, target_seconds // 8 or 3))
-    per_scene = round(max(2.0, target_seconds / num_scenes), 2)
+    num_scenes = max(4, min(15, target_seconds // 8 or 4))
+    per_scene = round(max(3.0, target_seconds / num_scenes), 2)
     motions = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
-    scenes = [
-        {
+    scenes = []
+    for i in range(num_scenes):
+        motion = motions[i % len(motions)]
+        scenes.append({
             "photo_index": (i % photo_count) if has_photos else 0,
             "duration": per_scene,
-            "motion": motions[i % len(motions)],
-            "caption": f"Scene {i + 1}: {prompt}",
-        }
-        for i in range(num_scenes)
-    ]
-    source_desc = f"{photo_count} photo(s)" if has_photos else "text prompt only"
+            "motion": motion,
+            "caption": f"{prompt} — horizontal 16:9 widescreen scene {i + 1} with {motion.replace('_', ' ')}",
+        })
+    source_desc = f"{photo_count} reference photo(s)" if has_photos else "text prompt only"
     return {
-        "summary": f"Horizontal {target_seconds}s video ({source_desc}) guided by: {prompt}",
+        "summary": f"Horizontal 16:9 widescreen {target_seconds}s video ({source_desc}) for: {prompt}",
+        "soundtrack_prompt": f"Dynamic cinematic soundtrack and ambient sound effects matching: {prompt}",
         "target_seconds": target_seconds,
         "fps": 30,
         "resolution": "1280x720",
@@ -90,7 +92,8 @@ async def build_storyboard(prompt: str, photo_count: int, target_seconds: int = 
                         continue
                     parsed = _extract_json(raw_text)
                     if isinstance(parsed, dict) and parsed.get("scenes"):
-                        parsed.setdefault("summary", f"Horizontal {clamped_seconds}s video: {prompt}")
+                        parsed.setdefault("summary", f"Horizontal 16:9 {clamped_seconds}s video: {prompt}")
+                        parsed.setdefault("soundtrack_prompt", f"Cinematic soundtrack and sound effects for: {prompt}")
                         parsed.setdefault("target_seconds", clamped_seconds)
                         parsed.setdefault("fps", 30)
                         parsed.setdefault("resolution", "1280x720")

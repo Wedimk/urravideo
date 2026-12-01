@@ -24,7 +24,7 @@ USER_PHOTOS: dict[int, list[str]] = {}
 def parse_duration_and_prompt(text: str, default_seconds: int = 60) -> tuple[int, str]:
     cleaned = (text or "").strip()
     if not cleaned:
-        return default_seconds, "Smooth, natural, comfortable photo video"
+        return default_seconds, "Smooth, natural horizontal video"
 
     min_match = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b", cleaned, re.I)
     sec_match = re.search(r"\b(\d+)\s*(?:s|sec|secs|second|seconds)\b", cleaned, re.I)
@@ -38,25 +38,27 @@ def parse_duration_and_prompt(text: str, default_seconds: int = 60) -> tuple[int
     return max(10, min(300, seconds)), cleaned
 
 
-def format_full_description(storyboard: dict, prompt: str) -> str:
+def format_full_description(storyboard: dict, prompt: str, photo_count: int) -> str:
     summary = storyboard.get("summary", "")
     scenes = storyboard.get("scenes", [])
     total_dur = sum(float(s.get("duration", 0)) for s in scenes)
+    source_label = f"{photo_count} photo(s)" if photo_count > 0 else "Prompt only (no photos)"
     lines = [
         f"Prompt: {prompt}",
-        f"Target / Rendered Length: {storyboard.get('target_seconds', 60)}s (~{total_dur:.1f}s across {len(scenes)} scene(s))",
-        f"Format: {storyboard.get('resolution', '1280x720')} @ {storyboard.get('fps', 30)}fps",
+        f"Input Mode: {source_label}",
+        f"Target / Planned Length: {storyboard.get('target_seconds', 60)}s (~{total_dur:.1f}s across {len(scenes)} scene(s))",
+        f"Orientation & Format: Horizontal {storyboard.get('resolution', '1280x720')} @ {storyboard.get('fps', 30)}fps",
         "",
-        f"Overview:\n{summary}",
+        f"Full Video Description:\n{summary}",
         "",
-        "Scene-by-Scene Breakdown:",
+        "Scene-by-Scene Plan:",
     ]
     for idx, scene in enumerate(scenes, start=1):
-        photo_num = int(scene.get("photo_index", 0)) + 1
         dur = float(scene.get("duration", 4.0))
-        motion = scene.get("motion", "zoom_in").replace("_", " ")
+        motion = str(scene.get("motion", "zoom_in")).replace("_", " ")
         caption = scene.get("caption", "")
-        lines.append(f"{idx}. Photo #{photo_num} | {dur:.1f}s | {motion} — {caption}")
+        src_note = f"Photo #{(int(scene.get('photo_index', 0)) % photo_count) + 1}" if photo_count > 0 else "AI/Scene"
+        lines.append(f"{idx}. {src_note} | {dur:.1f}s | {motion} — {caption}")
     return "\n".join(lines)
 
 
@@ -64,9 +66,9 @@ def format_full_description(storyboard: dict, prompt: str) -> str:
 async def cmd_start(message: Message) -> None:
     await message.answer(
         "Welcome to @urravideo!\n\n"
-        "1. Send one or more photos.\n"
-        "2. Send a video description (e.g., 'calm 2 minute travel video' or '45s smooth showcase', up to 300s).\n"
-        "3. I'll write the full video description, adjust camera motion & pacing, and send your MP4."
+        "• Text-to-Video: Just send a prompt (e.g., '30s calm mountain sunrise video')—no photos needed.\n"
+        "• Photo-to-Video: Send 1 or more photos, then send your prompt & length (up to 300s / 5 min).\n"
+        "• Output: Full text description + smooth horizontal MP4 (1280x720)."
     )
 
 
@@ -89,7 +91,7 @@ async def handle_photo(message: Message, bot: Bot) -> None:
         await _run_pipeline(message, uid, clean_prompt, target_seconds=secs)
     else:
         await message.answer(
-            f"Saved photo #{count}. Send more photos or send your video prompt & length (up to 300s)."
+            f"Saved photo #{count}. Send more photos or send your video prompt & duration (up to 300s)."
         )
 
 
@@ -97,7 +99,7 @@ async def handle_photo(message: Message, bot: Bot) -> None:
 async def handle_webapp(message: Message) -> None:
     uid = message.from_user.id
     data = json.loads(message.web_app_data.data)
-    raw_prompt = data.get("prompt", "Smooth natural photo showcase")
+    raw_prompt = data.get("prompt", "Smooth natural horizontal video")
     raw_seconds = int(data.get("seconds", 60))
     secs, clean_prompt = parse_duration_and_prompt(raw_prompt, default_seconds=raw_seconds)
     await _run_pipeline(message, uid, clean_prompt, target_seconds=secs)
@@ -111,16 +113,12 @@ async def handle_prompt(message: Message) -> None:
 
 
 async def _run_pipeline(message: Message, uid: int, prompt: str, target_seconds: int) -> None:
-    photos = USER_PHOTOS.get(uid, [])
-    if not photos:
-        await message.answer("Please send at least one photo first, then send your video description.")
-        return
-
-    status = await message.answer("Building full video description and rendering smooth MP4...")
+    photos = list(USER_PHOTOS.get(uid, []))
+    status = await message.answer("Building full video description and rendering horizontal MP4...")
     completed = False
     try:
         storyboard = await build_storyboard(prompt, len(photos), target_seconds=target_seconds)
-        full_desc = format_full_description(storyboard, prompt)
+        full_desc = format_full_description(storyboard, prompt, len(photos))
 
         for chunk_start in range(0, len(full_desc), 3900):
             await message.answer(full_desc[chunk_start : chunk_start + 3900])
@@ -132,11 +130,14 @@ async def _run_pipeline(message: Message, uid: int, prompt: str, target_seconds:
         if size_mb > 49.5:
             await message.answer(
                 f"Rendered video is {size_mb:.1f} MB, which exceeds Telegram's ~50 MB bot upload limit. "
-                "Try a shorter duration or fewer photos."
+                "Try a shorter duration or fewer scenes."
             )
         else:
             await message.answer_video(
                 FSInputFile(video_path),
+                width=1280,
+                height=720,
+                supports_streaming=True,
                 caption=storyboard.get("summary", "Here is your generated video.")[:1020],
             )
         completed = True
@@ -175,5 +176,3 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-
